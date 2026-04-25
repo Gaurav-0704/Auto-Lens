@@ -1,0 +1,21 @@
+# AutoLens backend requirements — v2
+
+# Web stack
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic>=2
+pydantic-settings
+python-dotenv
+
+# HTTP client for provider APIs
+httpx
+
+# Image handling
+Pillow
+opencv-python
+numpy
+
+# Local OCR / detection (optional — used only if best.onnx is present)
+ultralytics
+easyocr

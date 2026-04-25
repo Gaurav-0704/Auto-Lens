@@ -1,0 +1,751 @@
+<!DOCTYPE html>
+<!-- Owner: Sai Pranay Gundu. SPA structure only — styles in
+     /static/autolens.css, behavior in /static/autolens.js, WebGL
+     background in /static/background.js. -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AutoLens</title>
+
+  <!--
+    Assets
+      Tailwind     layout utilities (via CDN, no build step)
+      Google Fonts Space Grotesk + JetBrains Mono
+      Alpine.js    reactivity for the SPA
+      Chart.js     charts on the Analytics tab
+      autolens.css component styles (glass, plate, etc)
+      autolens.js  Alpine state + fetch handlers
+      background.js WebGL aurora shader
+  -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Space Grotesk', 'ui-sans-serif', 'system-ui'],
+            mono: ['JetBrains Mono', 'ui-monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="/static/autolens.css" />
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="/static/autolens.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.3/dist/cdn.min.js"></script>
+</head>
+
+<body class="font-sans">
+
+  <!-- background layers (see autolens.css for z-indexing) -->
+  <div class="bg-layer bg-blobs">
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+  </div>
+  <canvas id="bg-aurora"></canvas>
+  <div class="bg-layer bg-grid"></div>
+  <div class="bg-layer bg-noise"></div>
+
+  <div x-data="autolens()" x-init="init()" class="relative z-10 h-screen flex">
+
+    <!-- sidebar nav -->
+    <aside class="w-20 glass flex flex-col items-center py-6 gap-2 shrink-0 m-3 rounded-2xl">
+      <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-pink-500 flex items-center justify-center text-2xl shadow-lg shadow-indigo-500/40 mb-4">🔍</div>
+      <template x-for="item in navItems" :key="item.id">
+        <div
+          class="nav-btn"
+          :class="{active: view === item.id}"
+          @click="view = item.id; if (item.id === 'analytics') loadAnalytics(); if (item.id === 'examples') loadSamples()"
+        >
+          <span x-text="item.icon"></span>
+          <span class="tooltip" x-text="item.label"></span>
+        </div>
+      </template>
+      <div class="flex-1"></div>
+      <div class="nav-btn" :class="{active: view === 'settings'}" @click="view = 'settings'">
+        ⚙️ <span class="tooltip">Settings</span>
+      </div>
+      <div class="nav-btn" :class="{active: view === 'about'}" @click="view = 'about'">
+        ℹ️ <span class="tooltip">About</span>
+      </div>
+    </aside>
+
+    <main class="flex-1 overflow-auto pr-3 pl-0 py-3">
+      <div class="max-w-6xl mx-auto">
+
+        <!-- header -->
+        <header class="flex items-center justify-between mb-8 px-2">
+          <div>
+            <div class="flex items-baseline gap-2">
+              <h1 class="text-4xl font-bold gradient-text">AutoLens</h1>
+              <span class="text-xs font-mono text-gray-500">v2.0</span>
+            </div>
+            <p class="text-sm text-gray-500 mt-1">AI license-plate intelligence · United States vehicles</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="glass-soft px-3 py-1.5 rounded-full flex items-center gap-2 text-xs">
+              <span class="w-2 h-2 rounded-full pulse" :class="providers.plate_recognizer || providers.local_yolo ? 'bg-emerald-400' : 'bg-amber-400'"></span>
+              <span x-text="providerSummary"></span>
+            </div>
+            <button class="btn-ghost !py-1.5 !px-3 !text-xs" @click="showCmdK = true">
+              <span class="font-mono">⌘K</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- ================= SCAN ================= -->
+        <section x-show="view === 'scan'" x-transition.opacity class="anim-in">
+          <div class="grid grid-cols-1 lg:grid-cols-5 gap-5">
+            <!-- input -->
+            <div class="glass rounded-2xl p-6 lg:col-span-2">
+              <h2 class="text-lg font-semibold mb-4 flex items-center gap-2"><span>📥</span> Image input</h2>
+              <div class="flex gap-2 mb-4">
+                <button class="flex-1 py-2 px-3 rounded-lg text-sm font-semibold transition"
+                        :class="inputMode === 'upload' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40' : 'glass-soft text-gray-400'"
+                        @click="inputMode = 'upload'; stopCamera()">Upload</button>
+                <button class="flex-1 py-2 px-3 rounded-lg text-sm font-semibold transition"
+                        :class="inputMode === 'camera' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40' : 'glass-soft text-gray-400'"
+                        @click="inputMode = 'camera'; startCamera()">Webcam</button>
+                <button class="flex-1 py-2 px-3 rounded-lg text-sm font-semibold transition"
+                        :class="inputMode === 'manual' ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40' : 'glass-soft text-gray-400'"
+                        @click="inputMode = 'manual'; stopCamera()">Manual</button>
+              </div>
+
+              <div x-show="inputMode === 'upload'">
+                <div class="dropzone" :class="{drag: dragging}"
+                     @click="$refs.fileInput.click()"
+                     @dragover.prevent="dragging = true"
+                     @dragleave="dragging = false"
+                     @drop.prevent="handleDrop($event)">
+                  <template x-if="!previewUrl">
+                    <div>
+                      <div class="text-4xl mb-2">📁</div>
+                      <div class="font-semibold text-gray-200 mb-1">Drop an image here</div>
+                      <div class="text-xs text-gray-500">or click to browse (JPG / PNG / WebP)</div>
+                    </div>
+                  </template>
+                  <template x-if="previewUrl">
+                    <img :src="previewUrl" alt="preview" class="max-h-64 mx-auto rounded-lg" />
+                  </template>
+                </div>
+                <input type="file" accept="image/*" class="hidden" x-ref="fileInput" @change="handleFile($event)" />
+              </div>
+
+              <div x-show="inputMode === 'camera'" class="relative rounded-xl overflow-hidden bg-black" style="aspect-ratio: 16/10;">
+                <video x-ref="video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+                <div class="absolute inset-0 border-2 border-dashed border-white/20 rounded-xl pointer-events-none m-6"></div>
+                <button class="absolute bottom-3 left-1/2 -translate-x-1/2 w-14 h-14 rounded-full bg-white shadow-lg hover:scale-110 transition"
+                        @click="captureFrame()" title="Capture">📸</button>
+              </div>
+
+              <div x-show="inputMode === 'manual'">
+                <label class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1 block">Plate number</label>
+                <input
+                  type="text"
+                  x-model="manualPlate"
+                  @input="manualPlate = manualPlate.toUpperCase()"
+                  @keydown.enter="runManual()"
+                  placeholder="e.g. 5ABC123"
+                  autocomplete="off"
+                  spellcheck="false"
+                  class="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-xl font-mono tracking-[0.2em] uppercase focus:outline-none focus:border-indigo-400"
+                />
+                <div class="text-xs text-gray-500 mt-2">
+                  We skip OCR and go straight to the VIN decoder.
+                  Letters and digits only — other characters are stripped.
+                </div>
+                <template x-if="cleanPlate().length >= 2">
+                  <div class="mt-5 flex justify-center">
+                    <div class="plate-hero" style="font-size: 22px; padding: 10px 22px;">
+                      <span x-text="cleanPlate()"></span>
+                      <span class="state-chip" x-text="state"></span>
+                    </div>
+                  </div>
+                </template>
+              </div>
+
+              <div class="mt-5 flex gap-3 items-end">
+                <div class="flex-1">
+                  <label class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1 block">State</label>
+                  <select x-model="state" class="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-indigo-400">
+                    <template x-for="s in states" :key="s.code">
+                      <option :value="s.code" x-text="`${s.code} — ${s.name}`"></option>
+                    </template>
+                  </select>
+                </div>
+                <button class="btn-primary" :disabled="scanDisabled()" @click="runScan()">
+                  <template x-if="loading"><div class="spinner !w-5 !h-5 !border-2"></div></template>
+                  <template x-if="!loading">
+                    <span x-text="inputMode === 'manual' ? '🔎 Look up' : '🔍 Scan'"></span>
+                  </template>
+                </button>
+              </div>
+              <canvas x-ref="canvas" class="hidden"></canvas>
+            </div>
+
+            <!-- result -->
+            <div class="lg:col-span-3">
+              <template x-if="!result && !error && !loading">
+                <div class="glass rounded-2xl p-12 text-center text-gray-500">
+                  <div class="text-5xl mb-3 opacity-50">🚘</div>
+                  <div class="text-lg font-semibold text-gray-300 mb-1">Ready to scan</div>
+                  <div class="text-sm">Results will appear here with full vehicle intel.</div>
+                </div>
+              </template>
+              <template x-if="loading">
+                <div class="glass rounded-2xl p-12 text-center">
+                  <div class="spinner mx-auto mb-4"></div>
+                  <div class="text-lg font-semibold text-gray-200 mb-1">Running AI pipeline</div>
+                  <div class="text-sm text-gray-500" x-text="loadingStep"></div>
+                </div>
+              </template>
+              <template x-if="error">
+                <div class="glass rounded-2xl p-8" style="border-color: rgba(239,68,68,0.3)">
+                  <div class="text-red-400 font-semibold mb-2">Error</div>
+                  <div class="text-sm text-gray-300" x-text="error"></div>
+                </div>
+              </template>
+
+              <template x-if="result && result.success">
+                <div class="space-y-4 anim-in">
+                  <div class="glass rounded-2xl p-6">
+                    <div class="flex items-center gap-5 mb-5 flex-wrap">
+                      <div class="plate-hero">
+                        <span x-text="result.plate.text"></span>
+                        <span class="state-chip" x-text="state"></span>
+                      </div>
+                      <div class="flex-1 min-w-[200px]">
+                        <div class="text-sm text-gray-400 mb-1">Confidence</div>
+                        <div class="flex items-center gap-2">
+                          <div class="flex-1 h-2 bg-white/10 rounded-full overflow-hidden">
+                            <div class="h-full transition-all" :style="`width: ${result.plate.confidence * 100}%; background: ${confColor(result.plate.confidence)};`"></div>
+                          </div>
+                          <span class="text-lg font-bold" x-text="Math.round(result.plate.confidence * 100) + '%'"></span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2 text-xs">
+                      <span class="chip" x-text="'⚙ ' + result.plate.source"></span>
+                      <span class="chip" x-text="'OCR ' + result.timing_ms.ocr.toFixed(0) + 'ms'"></span>
+                      <span class="chip" x-text="'Lookup ' + result.timing_ms.vehicle_lookup.toFixed(0) + 'ms'"></span>
+                      <span class="chip" x-text="result.candidates.length + ' candidate' + (result.candidates.length === 1 ? '' : 's')"></span>
+                      <template x-if="result.vehicle && result.vehicle.source === 'mock'">
+                        <span class="chip mock">Demo data</span>
+                      </template>
+                    </div>
+                  </div>
+
+                  <template x-if="result.vehicle">
+                    <div class="glass rounded-2xl p-6">
+                      <div class="flex items-start justify-between mb-4">
+                        <div>
+                          <div class="text-xs text-gray-500">Vehicle</div>
+                          <h3 class="text-2xl font-bold mt-1" x-text="[result.vehicle.year, result.vehicle.make, result.vehicle.model].filter(Boolean).join(' ')"></h3>
+                          <div class="text-sm text-gray-400 mt-0.5" x-show="result.vehicle.trim" x-text="result.vehicle.trim"></div>
+                          <div class="text-xs font-mono text-gray-500 mt-2" x-show="result.vehicle.vin">VIN <span class="text-gray-300" x-text="result.vehicle.vin"></span></div>
+                        </div>
+                        <button class="btn-ghost !py-2 !text-xs" @click="savePlate()" :disabled="saved">
+                          <span x-show="!saved">💾 Save</span>
+                          <span x-show="saved">✓ Saved</span>
+                        </button>
+                      </div>
+                      <div class="spec-grid">
+                        <template x-for="s in vehicleSpecs(result.vehicle)" :key="s.label">
+                          <div class="spec">
+                            <div class="spec-label" x-text="s.label"></div>
+                            <div class="spec-value" x-text="s.value"></div>
+                          </div>
+                        </template>
+                      </div>
+                      <template x-if="result.vehicle.recalls && result.vehicle.recalls.length">
+                        <div class="mt-5">
+                          <div class="flex items-center gap-2 mb-3">
+                            <span class="w-7 h-7 rounded-lg bg-red-500/20 text-red-400 flex items-center justify-center text-sm font-bold" x-text="result.vehicle.recalls.length"></span>
+                            <h4 class="font-semibold">NHTSA Recalls</h4>
+                          </div>
+                          <div class="space-y-2">
+                            <template x-for="(r, i) in result.vehicle.recalls" :key="i">
+                              <div class="recall-card">
+                                <div class="flex items-start justify-between gap-3 mb-1">
+                                  <div class="font-semibold text-sm" x-text="r.component || 'Recall'"></div>
+                                  <div class="text-xs font-mono text-gray-500" x-show="r.campaign_number" x-text="r.campaign_number"></div>
+                                </div>
+                                <div class="text-xs text-gray-300 leading-relaxed" x-show="r.summary" x-text="r.summary"></div>
+                                <div class="text-xs text-red-300 mt-1" x-show="r.consequence"><b>Consequence:</b> <span x-text="r.consequence"></span></div>
+                                <div class="text-xs text-emerald-300 mt-1" x-show="r.remedy"><b>Remedy:</b> <span x-text="r.remedy"></span></div>
+                              </div>
+                            </template>
+                          </div>
+                        </div>
+                      </template>
+                      <div class="mt-5 pt-4 border-t border-white/5 text-[10px] text-gray-500 italic leading-relaxed" x-text="result.vehicle.disclaimer"></div>
+                    </div>
+                  </template>
+
+                  <div class="glass rounded-2xl overflow-hidden">
+                    <div class="flex border-b border-white/5">
+                      <button class="px-5 py-3 text-sm font-semibold transition"
+                              :class="resultTab === 'overlay' ? 'text-indigo-300 border-b-2 border-indigo-400' : 'text-gray-500'"
+                              @click="resultTab = 'overlay'">Detection</button>
+                      <button class="px-5 py-3 text-sm font-semibold transition"
+                              :class="resultTab === 'candidates' ? 'text-indigo-300 border-b-2 border-indigo-400' : 'text-gray-500'"
+                              @click="resultTab = 'candidates'" x-show="result.candidates.length > 1">Candidates (<span x-text="result.candidates.length"></span>)</button>
+                      <button class="px-5 py-3 text-sm font-semibold transition"
+                              :class="resultTab === 'json' ? 'text-indigo-300 border-b-2 border-indigo-400' : 'text-gray-500'"
+                              @click="resultTab = 'json'">JSON</button>
+                      <div class="flex-1"></div>
+                      <button class="px-4 text-xs text-gray-500 hover:text-gray-300" @click="downloadJson()">⬇ Download</button>
+                    </div>
+                    <div class="p-5">
+                      <div x-show="resultTab === 'overlay'">
+                        <template x-if="result.overlay_png_b64"><img :src="'data:image/png;base64,' + result.overlay_png_b64" class="rounded-xl w-full" /></template>
+                        <template x-if="!result.overlay_png_b64"><div class="text-sm text-gray-500">No overlay returned by this provider.</div></template>
+                      </div>
+                      <div x-show="resultTab === 'candidates'">
+                        <table class="data-table">
+                          <thead><tr><th>#</th><th>Plate</th><th>Confidence</th><th>Source</th></tr></thead>
+                          <tbody>
+                            <template x-for="(c, i) in [...result.candidates].sort((a,b) => b.confidence - a.confidence)" :key="i">
+                              <tr>
+                                <td x-text="i + 1"></td>
+                                <td class="font-mono font-bold" x-text="c.text"></td>
+                                <td><span class="chip" :style="`background: ${confColor(c.confidence)}22; color: ${confColor(c.confidence)}; border-color: ${confColor(c.confidence)}55`" x-text="(c.confidence * 100).toFixed(1) + '%'"></span></td>
+                                <td class="font-mono text-xs text-gray-400" x-text="c.source"></td>
+                              </tr>
+                            </template>
+                          </tbody>
+                        </table>
+                      </div>
+                      <div x-show="resultTab === 'json'">
+                        <pre class="text-xs font-mono text-gray-300 max-h-[420px] overflow-auto leading-relaxed" x-text="JSON.stringify(result, null, 2)"></pre>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <template x-if="result && !result.success">
+                <div class="glass rounded-2xl p-12 text-center">
+                  <div class="text-5xl mb-3">🔍</div>
+                  <div class="text-lg font-semibold">No plate detected</div>
+                  <div class="text-sm text-gray-500 mt-1" x-text="result.message || 'Try a closer, clearer image.'"></div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= EXAMPLES ================= -->
+        <section x-show="view === 'examples'" x-transition.opacity class="anim-in">
+          <div class="glass rounded-2xl p-6 mb-5">
+            <div class="flex items-start justify-between gap-4 flex-wrap">
+              <div>
+                <h2 class="text-2xl font-semibold mb-1 flex items-center gap-2"><span>🎯</span> Try before you scan</h2>
+                <p class="text-sm text-gray-400 max-w-2xl">
+                  Hand-picked US plate examples so you don't have to hunt for images.
+                  Click any tile to see the full pipeline: plate detection, VIN decode,
+                  specs, and NHTSA recalls.
+                </p>
+              </div>
+              <span class="chip mock">sample data · offline-safe</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-5">
+            <template x-for="s in samples" :key="s.name">
+              <button class="glass rounded-2xl p-3 text-left hover:scale-[1.02] hover:border-indigo-400/40 transition-all group relative"
+                      @click="runSample(s); setTimeout(() => document.getElementById('sample-result')?.scrollIntoView({behavior:'smooth', block:'start'}), 100)"
+                      :disabled="sampleLoading === s.name">
+                <div class="relative">
+                  <img :src="s.image_url" :alt="s.label" class="w-full rounded-xl" loading="lazy" />
+                  <div class="absolute inset-0 rounded-xl flex items-center justify-center bg-black/60 transition-opacity"
+                       :class="sampleLoading === s.name ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'">
+                    <template x-if="sampleLoading === s.name"><div class="spinner"></div></template>
+                    <template x-if="sampleLoading !== s.name">
+                      <div class="bg-white/10 backdrop-blur px-4 py-2 rounded-full font-semibold text-sm text-white flex items-center gap-2"><span>🔍</span> Run scan</div>
+                    </template>
+                  </div>
+                </div>
+                <div class="mt-3 px-1">
+                  <div class="text-sm font-semibold" x-text="s.label"></div>
+                  <div class="text-xs text-gray-500 mt-0.5">
+                    <span class="font-mono" x-text="s.plate_text"></span>
+                    <span class="mx-1">·</span>
+                    <span x-text="s.state"></span>
+                  </div>
+                </div>
+              </button>
+            </template>
+          </div>
+
+          <div id="sample-result">
+            <template x-if="sampleResult && sampleResult.success">
+              <div class="space-y-4 anim-in">
+                <div class="glass rounded-2xl p-6">
+                  <div class="flex items-center gap-5 mb-5 flex-wrap">
+                    <div class="plate-hero">
+                      <span x-text="sampleResult.plate.text"></span>
+                      <span class="state-chip" x-text="sampleResult.vehicle.state"></span>
+                    </div>
+                    <div class="flex-1 min-w-[200px]">
+                      <div class="text-sm text-gray-400 mb-1">Confidence</div>
+                      <div class="flex items-center gap-2">
+                        <div class="flex-1 h-2 bg-white/10 rounded-full overflow-hidden">
+                          <div class="h-full transition-all" :style="`width: ${sampleResult.plate.confidence * 100}%; background: ${confColor(sampleResult.plate.confidence)};`"></div>
+                        </div>
+                        <span class="text-lg font-bold" x-text="Math.round(sampleResult.plate.confidence * 100) + '%'"></span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap gap-2 text-xs">
+                    <span class="chip mock">Sample</span>
+                    <span class="chip" x-text="'OCR ' + sampleResult.timing_ms.ocr.toFixed(0) + 'ms'"></span>
+                    <span class="chip" x-text="'Lookup ' + sampleResult.timing_ms.vehicle_lookup.toFixed(0) + 'ms'"></span>
+                    <span class="chip">NHTSA VIN decode</span>
+                  </div>
+                </div>
+                <template x-if="sampleResult.vehicle">
+                  <div class="glass rounded-2xl p-6">
+                    <div class="flex items-start justify-between mb-4">
+                      <div>
+                        <div class="text-xs text-gray-500">Vehicle</div>
+                        <h3 class="text-2xl font-bold mt-1" x-text="[sampleResult.vehicle.year, sampleResult.vehicle.make, sampleResult.vehicle.model].filter(Boolean).join(' ')"></h3>
+                        <div class="text-sm text-gray-400 mt-0.5" x-show="sampleResult.vehicle.trim" x-text="sampleResult.vehicle.trim"></div>
+                        <div class="text-xs font-mono text-gray-500 mt-2" x-show="sampleResult.vehicle.vin">VIN <span class="text-gray-300" x-text="sampleResult.vehicle.vin"></span></div>
+                      </div>
+                    </div>
+                    <div class="spec-grid">
+                      <template x-for="s in vehicleSpecs(sampleResult.vehicle)" :key="s.label">
+                        <div class="spec">
+                          <div class="spec-label" x-text="s.label"></div>
+                          <div class="spec-value" x-text="s.value"></div>
+                        </div>
+                      </template>
+                    </div>
+                    <template x-if="sampleResult.vehicle.recalls && sampleResult.vehicle.recalls.length">
+                      <div class="mt-5">
+                        <div class="flex items-center gap-2 mb-3">
+                          <span class="w-7 h-7 rounded-lg bg-red-500/20 text-red-400 flex items-center justify-center text-sm font-bold" x-text="sampleResult.vehicle.recalls.length"></span>
+                          <h4 class="font-semibold">NHTSA Recalls</h4>
+                        </div>
+                        <div class="space-y-2">
+                          <template x-for="(r, i) in sampleResult.vehicle.recalls" :key="i">
+                            <div class="recall-card">
+                              <div class="flex items-start justify-between gap-3 mb-1">
+                                <div class="font-semibold text-sm" x-text="r.component || 'Recall'"></div>
+                                <div class="text-xs font-mono text-gray-500" x-show="r.campaign_number" x-text="r.campaign_number"></div>
+                              </div>
+                              <div class="text-xs text-gray-300 leading-relaxed" x-show="r.summary" x-text="r.summary"></div>
+                              <div class="text-xs text-red-300 mt-1" x-show="r.consequence"><b>Consequence:</b> <span x-text="r.consequence"></span></div>
+                              <div class="text-xs text-emerald-300 mt-1" x-show="r.remedy"><b>Remedy:</b> <span x-text="r.remedy"></span></div>
+                            </div>
+                          </template>
+                        </div>
+                      </div>
+                    </template>
+                    <div class="mt-5 pt-4 border-t border-white/5 text-[10px] text-gray-500 italic leading-relaxed" x-text="sampleResult.vehicle.disclaimer"></div>
+                  </div>
+                </template>
+                <template x-if="sampleResult.overlay_png_b64">
+                  <div class="glass rounded-2xl p-5">
+                    <div class="text-sm font-semibold mb-3">Detection overlay</div>
+                    <img :src="'data:image/png;base64,' + sampleResult.overlay_png_b64" class="w-full rounded-xl" />
+                  </div>
+                </template>
+              </div>
+            </template>
+            <template x-if="!sampleResult && !sampleLoading">
+              <div class="glass rounded-2xl p-10 text-center text-gray-500">
+                <div class="text-4xl mb-3 opacity-60">👆</div>
+                <div class="text-base font-semibold text-gray-300">Pick a sample above to preview the full pipeline</div>
+                <div class="text-xs mt-1">Each tile hits the same endpoints as the real Scan tab.</div>
+              </div>
+            </template>
+          </div>
+        </section>
+
+        <!-- ================= BATCH ================= -->
+        <section x-show="view === 'batch'" x-transition.opacity class="anim-in">
+          <div class="glass rounded-2xl p-6 mb-5">
+            <h2 class="text-xl font-semibold mb-1">📦 Batch scan</h2>
+            <p class="text-sm text-gray-400 mb-5">Drop multiple images at once. Results are sortable and downloadable as CSV.</p>
+            <div class="flex flex-wrap gap-3 items-end">
+              <div class="dropzone flex-1 min-w-[300px]" @click="$refs.batchInput.click()" @dragover.prevent @drop.prevent="handleBatchDrop($event)">
+                <div class="text-sm font-semibold">
+                  <span x-show="batchFiles.length === 0">Drop N images or click to browse</span>
+                  <span x-show="batchFiles.length > 0" x-text="batchFiles.length + ' file(s) ready'"></span>
+                </div>
+              </div>
+              <input type="file" accept="image/*" multiple class="hidden" x-ref="batchInput" @change="batchFiles = Array.from($event.target.files)" />
+              <select x-model="state" class="bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm">
+                <template x-for="s in states" :key="s.code"><option :value="s.code" x-text="`${s.code} — ${s.name}`"></option></template>
+              </select>
+              <button class="btn-primary" :disabled="batchFiles.length === 0 || batchLoading" @click="runBatch()">
+                <span x-show="!batchLoading">Process batch</span>
+                <span x-show="batchLoading">Processing…</span>
+              </button>
+            </div>
+          </div>
+          <template x-if="batchResults">
+            <div class="glass rounded-2xl p-6 anim-in">
+              <div class="flex items-center justify-between mb-4">
+                <div>
+                  <div class="text-lg font-semibold" x-text="batchResults.count + ' image(s) processed'"></div>
+                  <div class="text-xs text-gray-500" x-text="batchResults.results.filter(r => r.plate).length + ' plate(s) read'"></div>
+                </div>
+                <button class="btn-ghost" @click="downloadBatchCsv()">⬇ Download CSV</button>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="data-table">
+                  <thead><tr><th>#</th><th>File</th><th>Plate</th><th>Confidence</th><th>Vehicle</th><th>VIN</th><th>Source</th><th>Latency</th></tr></thead>
+                  <tbody>
+                    <template x-for="(r, i) in batchResults.results" :key="i">
+                      <tr>
+                        <td class="text-gray-500" x-text="i + 1"></td>
+                        <td class="font-mono text-xs text-gray-400" x-text="r.file"></td>
+                        <td class="font-mono font-bold" x-text="r.plate ? r.plate.text : '—'"></td>
+                        <td x-text="r.plate ? (r.plate.confidence * 100).toFixed(0) + '%' : '—'"></td>
+                        <td x-text="r.vehicle ? [r.vehicle.year, r.vehicle.make, r.vehicle.model].filter(Boolean).join(' ') : '—'"></td>
+                        <td class="font-mono text-xs text-gray-400" x-text="r.vehicle && r.vehicle.vin ? r.vehicle.vin : '—'"></td>
+                        <td class="font-mono text-xs text-gray-400" x-text="r.plate ? r.plate.source : (r.error ? 'error' : 'none')"></td>
+                        <td x-text="r.timing_ms.toFixed(0) + 'ms'"></td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+        </section>
+
+        <!-- ================= VIDEO ================= -->
+        <section x-show="view === 'video'" x-transition.opacity class="anim-in">
+          <div class="glass rounded-2xl p-6 mb-5">
+            <h2 class="text-xl font-semibold mb-1">🎬 Video scan</h2>
+            <p class="text-sm text-gray-400 mb-5">Upload a dashcam clip. Frames are sampled at your chosen interval and each goes through the pipeline.</p>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+              <div class="md:col-span-2">
+                <label class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1 block">Video file</label>
+                <input type="file" accept="video/*" @change="videoFile = $event.target.files[0]"
+                       class="block w-full text-sm text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-semibold file:bg-indigo-500/15 file:text-indigo-300 hover:file:bg-indigo-500/25 bg-black/30 border border-white/10 rounded-xl p-2" />
+              </div>
+              <div>
+                <label class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1 block">Sample every <span x-text="videoInterval + 's'"></span></label>
+                <input type="range" min="0.5" max="5" step="0.5" x-model="videoInterval" class="w-full" />
+              </div>
+              <div>
+                <label class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-1 block">Max frames: <span x-text="videoMaxFrames"></span></label>
+                <input type="range" min="5" max="120" step="5" x-model="videoMaxFrames" class="w-full" />
+              </div>
+            </div>
+            <div class="mt-5 flex justify-end">
+              <button class="btn-primary" :disabled="!videoFile || videoLoading" @click="runVideo()">
+                <span x-show="!videoLoading">🎬 Process video</span>
+                <span x-show="videoLoading">Sampling frames…</span>
+              </button>
+            </div>
+          </div>
+          <template x-if="videoResults">
+            <div class="glass rounded-2xl p-6 anim-in">
+              <div class="mb-4 flex flex-wrap gap-3 text-sm text-gray-400">
+                <span class="chip" x-text="'Sampled ' + videoResults.sampled + ' frames'"></span>
+                <span class="chip" x-text="videoResults.total_detections + ' raw detections'"></span>
+                <span class="chip ok" x-text="videoResults.unique_plates + ' unique plates'"></span>
+              </div>
+              <table class="data-table">
+                <thead><tr><th>Time</th><th>Frame</th><th>Plate</th><th>Conf.</th><th>Vehicle</th><th>Source</th></tr></thead>
+                <tbody>
+                  <template x-for="(r, i) in videoResults.best_per_plate" :key="i">
+                    <tr>
+                      <td x-text="r.time_s + 's'"></td>
+                      <td class="font-mono text-xs text-gray-400" x-text="r.frame"></td>
+                      <td class="font-mono font-bold" x-text="r.plate.text"></td>
+                      <td x-text="(r.plate.confidence * 100).toFixed(0) + '%'"></td>
+                      <td x-text="r.vehicle ? [r.vehicle.year, r.vehicle.make, r.vehicle.model].filter(Boolean).join(' ') : '—'"></td>
+                      <td class="font-mono text-xs text-gray-400" x-text="r.plate.source"></td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </template>
+        </section>
+
+        <!-- ================= ANALYTICS ================= -->
+        <section x-show="view === 'analytics'" x-transition.opacity class="anim-in">
+          <div class="flex items-center justify-between mb-5">
+            <h2 class="text-xl font-semibold">📊 Analytics</h2>
+            <div class="flex gap-2">
+              <button class="btn-ghost !py-2 !text-xs" @click="loadAnalytics()">↻ Refresh</button>
+              <a href="/api/export/csv" class="btn-ghost !py-2 !text-xs">⬇ CSV</a>
+              <a href="/api/export/json" class="btn-ghost !py-2 !text-xs">⬇ JSON</a>
+            </div>
+          </div>
+          <template x-if="analytics && analytics.empty">
+            <div class="glass rounded-2xl p-12 text-center text-gray-500">
+              <div class="text-5xl mb-3">📈</div>
+              <div class="text-lg font-semibold text-gray-300">No scans recorded yet</div>
+              <div class="text-sm">Save some from the Scan tab and come back.</div>
+            </div>
+          </template>
+          <template x-if="analytics && !analytics.empty">
+            <div class="space-y-5">
+              <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div class="glass rounded-2xl p-5"><div class="text-xs uppercase text-gray-500 tracking-wide">Total scans</div><div class="text-3xl font-bold mt-1" x-text="analytics.total"></div></div>
+                <div class="glass rounded-2xl p-5"><div class="text-xs uppercase text-gray-500 tracking-wide">Unique plates</div><div class="text-3xl font-bold mt-1" x-text="analytics.unique_plates"></div></div>
+                <div class="glass rounded-2xl p-5"><div class="text-xs uppercase text-gray-500 tracking-wide">Mean confidence</div><div class="text-3xl font-bold mt-1 text-emerald-400" x-text="analytics.avg_confidence_pct + '%'"></div></div>
+                <div class="glass rounded-2xl p-5"><div class="text-xs uppercase text-gray-500 tracking-wide">Last scan</div><div class="text-sm font-mono mt-2 text-gray-300" x-text="analytics.last_scan ? analytics.last_scan.slice(0, 16).replace('T', ' ') : '—'"></div></div>
+              </div>
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div class="glass rounded-2xl p-6"><h3 class="text-sm font-semibold text-gray-300 mb-3">Scans over time</h3><canvas id="chartTimeline" height="180"></canvas></div>
+                <div class="glass rounded-2xl p-6"><h3 class="text-sm font-semibold text-gray-300 mb-3">Confidence distribution</h3><canvas id="chartConf" height="180"></canvas></div>
+                <div class="glass rounded-2xl p-6"><h3 class="text-sm font-semibold text-gray-300 mb-3">Scans by state</h3><canvas id="chartStates" height="180"></canvas></div>
+                <div class="glass rounded-2xl p-6"><h3 class="text-sm font-semibold text-gray-300 mb-3">Top vehicles</h3><canvas id="chartMakes" height="180"></canvas></div>
+              </div>
+            </div>
+          </template>
+        </section>
+
+        <!-- ================= SETTINGS ================= -->
+        <section x-show="view === 'settings'" x-transition.opacity class="anim-in space-y-5">
+          <div class="glass rounded-2xl p-6">
+            <h2 class="text-xl font-semibold mb-1">Provider status</h2>
+            <p class="text-sm text-gray-400 mb-5">The scanner uses a fallback chain. Configure via <code class="font-mono text-xs bg-white/5 px-1.5 py-0.5 rounded">backend/.env</code>.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <template x-for="(on, key) in providers" :key="key">
+                <div class="glass-soft rounded-xl p-4 flex items-center justify-between">
+                  <div>
+                    <div class="text-sm font-semibold" x-text="key.replace(/_/g, ' ')"></div>
+                    <div class="text-xs text-gray-500 mt-0.5" x-text="providerDesc[key]"></div>
+                  </div>
+                  <span class="chip" :class="on ? 'ok' : 'off'" x-text="on ? 'ENABLED' : 'OFF'"></span>
+                </div>
+              </template>
+            </div>
+          </div>
+          <div class="glass rounded-2xl p-6">
+            <h3 class="text-lg font-semibold mb-4">Environment variables</h3>
+            <table class="data-table">
+              <thead><tr><th>Variable</th><th>Purpose</th><th>Where to get it</th></tr></thead>
+              <tbody>
+                <tr><td class="font-mono">PLATE_RECOGNIZER_TOKEN</td><td>Cloud plate OCR</td><td><a class="text-indigo-400 hover:underline" href="https://platerecognizer.com" target="_blank">platerecognizer.com</a> · 2,500/mo free</td></tr>
+                <tr><td class="font-mono">CARSXE_KEY</td><td>Plate → VIN lookup</td><td><a class="text-indigo-400 hover:underline" href="https://carsxe.com" target="_blank">carsxe.com</a> · trial</td></tr>
+                <tr><td class="font-mono">YOLO_MODEL_PATH</td><td>Your trained ONNX detector</td><td>From the training notebook</td></tr>
+                <tr><td class="font-mono">USE_MOCK_FALLBACK</td><td>Return demo data when live providers are down</td><td>true / false</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="glass rounded-2xl p-6">
+            <h3 class="text-lg font-semibold mb-2">Scan history</h3>
+            <p class="text-sm text-gray-400 mb-4">Stored locally in <code class="font-mono bg-white/5 px-1 py-0.5 rounded">backend/scans.json</code>.</p>
+            <div class="flex gap-3">
+              <a href="/api/export/json" class="btn-ghost">⬇ Export JSON</a>
+              <a href="/api/export/csv" class="btn-ghost">⬇ Export CSV</a>
+              <button class="btn-ghost text-red-400" @click="clearScans()">🗑 Clear all</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= ABOUT ================= -->
+        <section x-show="view === 'about'" x-transition.opacity class="anim-in space-y-5">
+          <div class="glass rounded-2xl p-8">
+            <h2 class="text-3xl font-bold gradient-text mb-2">AutoLens</h2>
+            <p class="text-gray-400 mb-6">End-to-end US license-plate recognition and vehicle intelligence. Final project for AI &amp; Deep Learning.</p>
+            <h3 class="text-sm font-semibold uppercase tracking-wide text-gray-300 mb-3">Pipeline</h3>
+            <ol class="space-y-2 text-sm text-gray-300 list-decimal ml-4">
+              <li><b>Detection</b> — YOLOv12 fine-tuned on Roboflow <code class="font-mono">yolo12-nnefg</code>, exported to ONNX for CPU inference.</li>
+              <li><b>OCR</b> — EasyOCR CRNN+CTC on the plate crop, 3× cubic upscale for small plates.</li>
+              <li><b>Plate → VIN</b> — CarsXE API.</li>
+              <li><b>VIN decode</b> — NHTSA vPIC (free, official).</li>
+              <li><b>Recalls</b> — NHTSA Recalls API (free) by make / model / year.</li>
+            </ol>
+          </div>
+
+          <div class="glass rounded-2xl p-8">
+            <h3 class="text-lg font-semibold mb-4">Feature comparison</h3>
+            <p class="text-xs text-gray-500 mb-3">
+              Comparing against representative commercial and open-source peers.
+              "yes/no" reflect whether the feature is available to an end user of
+              that product; blanks mean not applicable.
+            </p>
+            <div class="overflow-x-auto">
+              <table class="data-table text-sm">
+                <thead>
+                  <tr>
+                    <th>Feature</th>
+                    <th class="text-center">AutoLens</th>
+                    <th class="text-center">CarFax</th>
+                    <th class="text-center">Plate<br>Recognizer</th>
+                    <th class="text-center">CarsXE</th>
+                    <th class="text-center">OpenALPR</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template x-for="row in compareRows" :key="row[0]">
+                    <tr>
+                      <td class="font-semibold" x-text="row[0]"></td>
+                      <template x-for="(v, i) in row.slice(1)" :key="i">
+                        <td class="text-center"
+                            :class="/^yes/i.test(v) ? 'text-emerald-400' : /^no/i.test(v) ? 'text-red-400' : 'text-gray-400'"
+                            x-text="v"></td>
+                      </template>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="glass rounded-2xl p-8">
+            <h3 class="text-lg font-semibold mb-3">Legal</h3>
+            <p class="text-sm text-gray-400 leading-relaxed">
+              AutoLens never surfaces personal information about vehicle owners. US DMV records are protected by
+              the Driver's Privacy Protection Act (18 U.S.C. §2721); consumer apps are not on the list of
+              permissible users. Every field AutoLens returns (make, model, year, VIN-decoded specs, recalls) is
+              public information.
+            </p>
+          </div>
+        </section>
+
+        <footer class="text-center text-xs text-gray-600 py-8">
+          AutoLens · FastAPI · Ultralytics · EasyOCR · NHTSA vPIC · Tailwind · Alpine.js · Chart.js
+        </footer>
+      </div>
+    </main>
+
+    <!-- command palette -->
+    <div x-show="showCmdK" class="cmdk-backdrop" x-transition.opacity @click.self="showCmdK = false" @keydown.escape.window="showCmdK = false">
+      <div class="glass w-full max-w-xl rounded-2xl p-4">
+        <input type="text" placeholder="Type a command or search…"
+               class="w-full bg-transparent text-lg placeholder-gray-500 outline-none p-2"
+               x-model="cmdQuery" x-ref="cmdkInput"
+               @keydown.escape="showCmdK = false" />
+        <div class="mt-3 max-h-80 overflow-auto">
+          <template x-for="c in filteredCommands" :key="c.label">
+            <div class="flex items-center gap-3 px-3 py-2 rounded-lg hover:bg-white/5 cursor-pointer"
+                 @click="c.action(); showCmdK = false">
+              <span class="text-lg" x-text="c.icon"></span>
+              <span class="text-sm flex-1" x-text="c.label"></span>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WebGL aurora background. Loaded after Alpine so the canvas exists. -->
+  <script src="/static/background.js"></script>
+</body>
+</html>

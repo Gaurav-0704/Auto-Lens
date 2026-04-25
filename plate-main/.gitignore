@@ -1,0 +1,49 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+
+# Virtual environments
+venv/
+venv311/
+backend/venv/
+backend/venv311/
+.venv/
+
+# Build outputs
+PlateScanApp/android/app/build/
+PlateScanApp/android/build/
+PlateScanApp/android/.gradle/
+*.apk
+
+# Large files
+*.pt
+*.onnx
+*.mp4
+*.pyd
+*.dll
+*.so
+
+# Cache
+.cache/
+runs/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+*.env.local
+
+# Test outputs
+test_images/
+
+# EasyOCR models
+~/.EasyOCR/
+

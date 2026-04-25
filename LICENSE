@@ -1,0 +1,66 @@
+AutoLens — Source-Available License
+====================================
+
+Copyright (c) 2026
+  Gaurav Singh Thakur
+  Navatej Reddy Muddam
+  Sai Pranay Gundu
+
+All rights reserved.
+
+
+This source code is published on GitHub for academic reference and
+demonstration as a final project for an AI & Deep Learning course. The
+license below is intentionally restrictive: the project is public so it
+can be reviewed, cited, and forked for the purpose of contributing back,
+but it is not open source and not free to copy into other projects.
+
+
+1. Permitted use
+   a. You may view and read the source code on GitHub.
+   b. You may fork the repository on GitHub for the sole purpose of
+      submitting bug fixes or improvements via pull request to this
+      repository.
+   c. You may cite this work in academic papers, blog posts, or course
+      submissions, with attribution to all three authors.
+   d. You may run the code locally on your own machine for evaluation
+      and learning.
+
+2. Not permitted without prior written consent of all three authors
+   a. Copying any portion of the source code into another project,
+      whether public or private, commercial or non-commercial.
+   b. Modifying, adapting, or creating derivative works outside of
+      pull requests submitted to this repository.
+   c. Redistributing the code in source or compiled form, including
+      via package registries (npm, PyPI, etc.), container images,
+      mirror repositories, or static archives.
+   d. Using the code or any derivative for commercial purposes,
+      including paid services, SaaS products, or consulting work.
+   e. Removing or altering this license file or the copyright notices
+      that appear in individual source files.
+
+3. Third-party components
+   The dependencies bundled or fetched at install time
+   (FastAPI, Ultralytics YOLO, EasyOCR, Pillow, OpenCV, Tailwind,
+   Alpine.js, Chart.js, NHTSA APIs, Roboflow datasets, etc.) remain
+   governed by their own licenses. Nothing in this file overrides or
+   relaxes those licenses.
+
+4. Owner data
+   AutoLens does not request, fetch, store, or display personal
+   information about vehicle owners. The Driver's Privacy Protection
+   Act (18 U.S.C. §2721) restricts that data to a list of permissible
+   users that does not include consumer applications. Any use of this
+   code that adds owner-PII lookup is outside the scope of this
+   license and is the sole responsibility of whoever does it.
+
+5. Warranty
+   This software is provided "as is", without warranty of any kind,
+   express or implied, including but not limited to the warranties of
+   merchantability, fitness for a particular purpose, and
+   non-infringement. The authors shall not be liable for any claim,
+   damages, or other liability arising from the use of this software.
+
+
+For permission to copy, modify, or use this software outside the scope
+above, contact the authors via the issue tracker on this repository.

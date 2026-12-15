@@ -89,11 +89,13 @@ def main() -> int:
         gt_plate = gt.get(img_path.name)
         if not gt_plate:
             continue
-        evaluated += 1
 
         img = cv2.imread(str(img_path))
         if img is None:
+            # Unreadable files are skipped, not scored as misses.
+            print(f"  skip {img_path.name}: could not read image", file=sys.stderr)
             continue
+        evaluated += 1
 
         t0 = time.time()
         results = yolo(img, verbose=False, conf=args.conf, imgsz=640)

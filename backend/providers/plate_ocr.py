@@ -12,10 +12,12 @@ First one with a result wins; failures fall through.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import logging
 import re
+import threading
 from pathlib import Path
 from typing import List, Optional
 
@@ -29,23 +31,28 @@ log = logging.getLogger("autolens.ocr")
 # unless someone actually triggers the local pipeline.
 _easyocr_reader = None
 _yolo_model = None
+# Inference runs in worker threads (see read_plate), so two requests can hit
+# the lazy loaders at once. The lock stops them loading the model twice.
+_model_lock = threading.Lock()
 
 
 def _get_easyocr():
     global _easyocr_reader
-    if _easyocr_reader is None:
-        import easyocr  # noqa: WPS433
-        log.info("Loading EasyOCR (CPU)...")
-        _easyocr_reader = easyocr.Reader(["en"], gpu=False)
+    with _model_lock:
+        if _easyocr_reader is None:
+            import easyocr  # noqa: WPS433
+            log.info("Loading EasyOCR (CPU)...")
+            _easyocr_reader = easyocr.Reader(["en"], gpu=False)
     return _easyocr_reader
 
 
 def _get_yolo(model_path: str):
     global _yolo_model
-    if _yolo_model is None:
-        from ultralytics import YOLO  # noqa: WPS433
-        log.info("Loading YOLO model from %s", model_path)
-        _yolo_model = YOLO(model_path)
+    with _model_lock:
+        if _yolo_model is None:
+            from ultralytics import YOLO  # noqa: WPS433
+            log.info("Loading YOLO model from %s", model_path)
+            _yolo_model = YOLO(model_path)
     return _yolo_model
 
 
@@ -107,8 +114,11 @@ async def _plate_recognizer(image_b64: str, token: str, regions: str) -> List[Pl
     return [c for c in out if c.text]
 
 
-async def _yolo_easyocr(image_b64: str, model_path: str) -> List[PlateCandidate]:
-    """Local YOLO for localization + EasyOCR for text."""
+def _yolo_easyocr(image_b64: str, model_path: str) -> List[PlateCandidate]:
+    """Local YOLO for localization + EasyOCR for text.
+
+    Synchronous and CPU-bound: call it through ``asyncio.to_thread`` so it
+    doesn't block the FastAPI event loop."""
     import cv2  # noqa: WPS433
     import numpy as np  # noqa: WPS433
 
@@ -156,9 +166,11 @@ async def _yolo_easyocr(image_b64: str, model_path: str) -> List[PlateCandidate]
     return candidates
 
 
-async def _easyocr_only(image_b64: str) -> List[PlateCandidate]:
+def _easyocr_only(image_b64: str) -> List[PlateCandidate]:
     """No localization — just read any text in the image. Works well when the
-    user has already cropped the plate; otherwise picks up noise."""
+    user has already cropped the plate; otherwise picks up noise.
+
+    Synchronous and CPU-bound: call it through ``asyncio.to_thread``."""
     image_bytes = _decode_base64(image_b64)
     img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     import numpy as np  # noqa: WPS433
@@ -211,7 +223,10 @@ def _mock(image_b64: Optional[str]) -> List[PlateCandidate]:
 # --- driver ---
 
 async def read_plate(image_b64: str, settings) -> List[PlateCandidate]:
-    """Try each provider in order. First one that returns wins."""
+    """Try each provider in order. First one that returns wins.
+
+    The local YOLO and EasyOCR steps run in a worker thread so a slow
+    inference doesn't stall every other request on the server."""
     if settings.plate_recognizer_token:
         try:
             got = await _plate_recognizer(
@@ -226,14 +241,16 @@ async def read_plate(image_b64: str, settings) -> List[PlateCandidate]:
 
     if Path(settings.yolo_model_path).exists():
         try:
-            got = await _yolo_easyocr(image_b64, settings.yolo_model_path)
+            got = await asyncio.to_thread(
+                _yolo_easyocr, image_b64, settings.yolo_model_path
+            )
             if got:
                 return got
         except Exception as e:  # noqa: BLE001
             log.warning("YOLO+EasyOCR failed, falling through: %s", e)
 
     try:
-        got = await _easyocr_only(image_b64)
+        got = await asyncio.to_thread(_easyocr_only, image_b64)
         if got:
             return got
     except Exception as e:  # noqa: BLE001

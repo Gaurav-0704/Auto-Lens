@@ -70,6 +70,7 @@ webapp/                    Static SPA served by the web demo
 demo.py                    Web demo launcher (one command)
 run.py / run.bat / run.sh  Mobile-app launcher (backend + Metro + Android)
 evaluate.py                Detection + OCR evaluation harness
+tests/                     pytest suite (OCR provider chain, scoring helpers)
 yolov12_ocr_dataset.ipynb  Colab training notebook
 
 PROJECT_REPORT.md          Academic writeup
@@ -111,20 +112,35 @@ law (DPPA — see Legal below) and we built no path to retrieve it.
 
 ### 2. Data
 
-We trained on the Roboflow dataset `freedomtech/yolo12-nnefg`
-(~5,000 labeled US plate images, free). We picked it over scraping our
-own dataset because it was already cleaned, labelled, and split into
-train/val/test. The training notebook
+We trained on version 2 of the Roboflow dataset `freedomtech/yolo12-nnefg`
+(free, public). We picked it over scraping our own dataset because it was
+already labelled and split into train/val/test. The training notebook
 ([`yolov12_ocr_dataset.ipynb`](yolov12_ocr_dataset.ipynb)) downloads it
 on first run.
 
+**This dataset is small.** The notebook's training log shows **81 training
+images (6 of them backgrounds) and 3 validation images (5 plate boxes)**.
+That is enough to prove the pipeline end to end, not enough to claim a
+robust detector. See [Known limitations](#known-limitations).
+
 ### 3. Detection
 
-YOLOv12-s, fine-tuned for 100 epochs at 640×640. Default Ultralytics
-augmentations except we turned off horizontal flip (a flipped plate isn't
-a plate). After training we exported `best.pt` to ONNX so the model runs
-on CPU at around 60 ms per image. The goal from the start was a model
-that could run on a laptop or a phone, not a GPU server.
+YOLOv12-s (about 9.2M parameters), fine-tuned from the COCO-pretrained
+`yolo12s.pt` for 100 epochs at 640×640, batch 16, on a Colab Tesla T4.
+The run took about 5 minutes (0.089 h in the log). All Ultralytics
+defaults were kept: `optimizer=auto` picked **AdamW**, `cos_lr=False`, and
+**horizontal flip was left on** (`fliplr=0.5`). Flip should be off for
+plates, because a mirrored plate is not a valid plate; that is a fix for
+the next training run.
+
+Final validation numbers from the log are mAP50 0.995 and mAP50-95 0.911,
+but they are measured on 3 images, so treat them as a sanity check, not
+an accuracy claim.
+
+The plan is to export `best.pt` to ONNX so the detector runs on CPU. The
+weights are not committed (`*.pt` and `*.onnx` are git-ignored), so the
+local YOLO path only runs once you train and drop in your own
+`best.onnx`. CPU latency has not been measured yet.
 
 ### 4. OCR
 
@@ -137,8 +153,8 @@ We tried two libraries:
 
 EasyOCR won on installation friction. The pipeline crops the plate, and
 if the crop is narrower than 120 px we upscale 3× with cubic
-interpolation before OCR. That single step measurably improves character
-accuracy on low-resolution inputs (see PROJECT_REPORT §5.1).
+interpolation before OCR. We added the upscale because small crops read
+badly in testing; we have not yet measured how much it helps.
 
 ### 5. Vehicle decode
 
@@ -168,8 +184,12 @@ produces:
   suspects)
 
 Run it with `python evaluate.py --test-dir <dir> --ground-truth gt.csv`.
-Numbers are written to `evaluation_report.md`. Our held-out set numbers
-are in PROJECT_REPORT.md §5.
+Numbers are written to `evaluation_report.md`.
+
+**No evaluation run has been published yet.** The harness exists and is
+unit-tested, but there is no labelled held-out set in this repo and no
+`evaluation_report.md`, so this project currently reports no OCR
+accuracy or latency numbers.
 
 ### 7. Engineering decisions worth flagging
 
@@ -361,6 +381,34 @@ Every handler lives in [`autolens/app.py`](autolens/app.py).
 | Storage          | Local JSON (`backend/scans.json`)                       |
 | Web frontend     | Tailwind CSS, Alpine.js, Chart.js, raw WebGL background |
 | Mobile           | React Native 0.76 (TypeScript)                          |
+
+
+## Running the tests
+
+```bash
+pip install -r backend/requirements.txt -r requirements-dev.txt
+python -m pytest tests
+```
+
+The tests stub out YOLO, EasyOCR and the cloud APIs, so they need no
+model weights, network access or GPU.
+
+
+## Known limitations
+
+This is a course project, and these are the gaps we know about:
+
+- **Tiny training set.** 81 training images and 3 validation images.
+  The detector has not been tested on a meaningful held-out set.
+- **No published accuracy numbers.** `evaluate.py` exists but has not
+  been run on a labelled test set in this repo.
+- **Horizontal flip was on during training.** It should be off for plates.
+- **No trained weights in the repo.** Without your own `best.onnx`, scans
+  use EasyOCR alone or mock data.
+- **Cloud OCR runs first.** When `PLATE_RECOGNIZER_TOKEN` is set, the
+  Plate Recognizer API answers before the local model is tried.
+- **Local only.** There is no hosted deployment, no auth on the API, and
+  scan history is a local JSON file.
 
 
 ## Contributors

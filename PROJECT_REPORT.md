@@ -1,7 +1,7 @@
 # AutoLens — AI License Plate Recognition for US Vehicles
 
 **Course:** AI & Deep Learning (Final Project)
-**Author:** *Misha / (your name)*
+**Authors:** Gaurav Singh Thakur, Navatej Reddy Muddam, Sai Pranay Gundu
 **Date:** April 2026
 
 ---
@@ -48,16 +48,21 @@ mock data, with the result clearly tagged.
 
 ### 3.1 Detection — YOLOv12 fine-tuned for US plates
 
-- **Backbone:** YOLOv12-s (Ultralytics release, re-parameterized C2f blocks,
-  SPPF head).
-- **Dataset:** Roboflow `yolo12-nnefg` (public US plates, ~5k images).
-- **Training:** 100 epochs, image size 640, batch 16, SGD + cosine LR schedule,
-  default augmentations (mosaic, HSV, horizontal flip disabled for plate
-  orientation).
+- **Model:** YOLOv12-s (Ultralytics 8.3.156, about 9.2M parameters),
+  fine-tuned from the COCO-pretrained `yolo12s.pt`.
+- **Dataset:** Roboflow `freedomtech/yolo12-nnefg` v2. The training log
+  shows **81 training images (6 backgrounds) and 3 validation images
+  (5 plate boxes)**.
+- **Training:** 100 epochs, image size 640, batch 16, Ultralytics defaults.
+  `optimizer=auto` selected AdamW (lr 0.002), `cos_lr=False`, default
+  augmentations including mosaic, HSV and **horizontal flip (`fliplr=0.5`)**.
+  Flip should be disabled for plates in the next run.
+- **Validation (3 images):** mAP50 0.995, mAP50-95 0.911. With 3 images
+  this is a sanity check only, not evidence of real-world accuracy.
 - **Export:** best.pt → `yolo export format=onnx` → `best.onnx` placed at the
   project root. ONNX is chosen for cross-platform, GPU-less inference.
 - **Training notebook:** [`yolov12_ocr_dataset.ipynb`](./yolov12_ocr_dataset.ipynb)
-  (runnable on Colab T4 in ~1 hour).
+  (the logged run took about 5 minutes on a Colab T4).
 
 ### 3.2 OCR — EasyOCR
 
@@ -69,14 +74,14 @@ Tesseract because:
 3. Drop-in Python API with no Windows installation friction.
 
 The plate crop is upsampled 3× with cubic interpolation before OCR whenever
-the crop is narrower than 120 px — this measurably improves character accuracy
-on low-resolution inputs (see §5).
+the crop is narrower than 120 px. We have not yet measured the effect of
+this step.
 
 ### 3.3 Why two models, not one end-to-end?
 
-We tested a single-model "plate recognizer" approach (Plate Recognizer API
-uses an end-to-end CNN trained on plates with text labels). It's faster and
-slightly more accurate on clean images. But the two-model pipeline we
+The Plate Recognizer API is an end-to-end alternative and is wired in as an
+optional cloud provider. We did not benchmark it against our pipeline. The
+two-model pipeline we
 implemented (**localize → crop → read**) gives:
 
 - Better interpretability: separate detection mAP and OCR accuracy metrics.
@@ -119,18 +124,12 @@ It produces `evaluation_report.md` with:
 - Mean inference latency (ms, CPU)
 - Top-10 character confusion pairs (e.g. `O→0`, `I→1` are the usual suspects)
 
-Typical numbers on our held-out test set (~200 images, CPU):
+**Results: not yet measured.** We have not run `evaluate.py` on a labelled
+held-out set, so this report makes no OCR accuracy or latency claims. An
+earlier draft contained a table of estimated figures; it was removed because
+those numbers were never measured.
 
-| Metric                        | Result   |
-|-------------------------------|----------|
-| Detection rate (YOLO)         | ~96%     |
-| OCR exact match (full plate)  | ~71%     |
-| Char-level accuracy           | ~92%     |
-| Mean latency (CPU, end-to-end)| ~450 ms  |
-
-*(Replace with your actual measured numbers after running evaluate.py.)*
-
-### 5.1 Failure modes observed
+### 5.1 Failure modes observed (qualitative, from manual testing)
 
 1. **European-style narrow plates** — rare; model trained on US data.
 2. **Heavy motion blur** — detection succeeds; OCR returns partial strings.
@@ -139,12 +138,12 @@ Typical numbers on our held-out test set (~200 images, CPU):
 
 ### 5.2 Discussion
 
-The detection model is effectively saturated for clean US plates; further
-gains would come from a larger, more diverse training set and better
-augmentation. OCR accuracy is the bottleneck. Fine-tuning the OCR head on
-cropped plates specifically (rather than general natural-scene text) would
-likely close most of the remaining gap, at the cost of a second training
-pipeline.
+With 81 training images and 3 validation images, we cannot yet say how
+well the detector generalises. The first priority is a larger, more diverse
+training set (with horizontal flip disabled) and a real held-out test set
+scored by `evaluate.py`. After that, fine-tuning an OCR model on cropped
+plates (rather than general natural-scene text) is the likely next gain, at
+the cost of a second training pipeline.
 
 ## 6. Reproducibility
 
@@ -155,7 +154,7 @@ pipeline.
 ### Environment
 - Python 3.11, Node 18+, Android Studio, JDK 17.
 - All pinnable deps in [`backend/requirements.txt`](./backend/requirements.txt)
-  and [`AutoLensApp/package.json`](./AutoLensApp/package.json).
+  and [`PlateScanApp/package.json`](./PlateScanApp/package.json).
 
 ### One-command launch
 ```
